@@ -15,7 +15,7 @@ defined( 'ABSPATH' ) || exit;
 
 final class PLE2 {
 
-	const VERSION  = '2.8.7';
+	const VERSION  = '2.8.8';
 	const HIDE     = 'ple2_hidden';
 	const NS       = 'ple/v2';
 	const PROJECT  = 'ple_project';
@@ -1554,7 +1554,8 @@ final class PLE2 {
 	}
 
 	public static function hidden_redirect() {
-		if ( is_preview() || self::is_canvas() || is_admin() ) {
+		/* WordPress marks an editor opening a draft as a preview, so only the real Preview button counts. */
+		if ( ! empty( $_GET['preview'] ) || ! empty( $_GET['preview_id'] ) || self::is_canvas() || is_admin() ) { // phpcs:ignore
 			return;
 		}
 		$h = self::hidden_settings();
