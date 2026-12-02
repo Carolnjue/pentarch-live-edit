@@ -15,7 +15,7 @@ defined( 'ABSPATH' ) || exit;
 
 final class PLE2 {
 
-	const VERSION  = '2.8.5';
+	const VERSION  = '2.8.6';
 	const HIDE     = 'ple2_hidden';
 	const NS       = 'ple/v2';
 	const PROJECT  = 'ple_project';
@@ -1553,15 +1553,19 @@ final class PLE2 {
 	}
 
 	public static function hidden_redirect() {
-		if ( ! is_404() || is_preview() || self::is_canvas() ) {
-			return;
-		}
-		$path = self::request_path();
-		if ( '' === $path ) {
+		if ( is_preview() || self::is_canvas() || is_admin() ) {
 			return;
 		}
 		$h = self::hidden_settings();
-		if ( ! self::is_hidden_path( $path, $h ) ) {
+		if ( is_404() ) {
+			$path = self::request_path();
+			if ( '' === $path || ! self::is_hidden_path( $path, $h ) ) {
+				return;
+			}
+		} elseif ( ! empty( $h['on'] ) && is_singular( array( 'page', 'post' ) ) && in_array( get_post_status( get_queried_object_id() ), array( 'draft', 'pending', 'private', 'future' ), true ) ) {
+			/* Logged-in editors can open a hidden page; it stays hidden for them too unless they use Preview. */
+			$path = self::request_path();
+		} else {
 			return;
 		}
 		$to = '' !== $h['to'] ? home_url( '/' . $h['to'] . '/' ) : home_url( '/' );
