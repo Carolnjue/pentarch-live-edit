@@ -15,7 +15,8 @@ defined( 'ABSPATH' ) || exit;
 
 final class PLE2 {
 
-	const VERSION  = '2.8.4';
+	const VERSION  = '2.8.5';
+	const HIDE     = 'ple2_hidden';
 	const NS       = 'ple/v2';
 	const PROJECT  = 'ple_project';
 	const KLASS    = 'ple_class';
@@ -55,6 +56,9 @@ final class PLE2 {
 		add_action( 'admin_menu', array( __CLASS__, 'admin_menu' ), 20 );
 		add_action( 'admin_post_ple2_settings', array( __CLASS__, 'save_settings' ) );
 		add_action( 'admin_post_ple2_new_page', array( __CLASS__, 'new_page' ) );
+		add_action( 'admin_post_ple2_hidden', array( __CLASS__, 'save_hidden' ) );
+		add_action( 'admin_post_ple2_toggle_page', array( __CLASS__, 'toggle_page' ) );
+		add_action( 'template_redirect', array( __CLASS__, 'hidden_redirect' ), 2 );
 		add_filter( 'login_redirect', array( __CLASS__, 'login_redirect' ), 10, 3 );
 		add_action( 'admin_init', array( __CLASS__, 'keep_students_out' ) );
 		add_filter( 'show_admin_bar', array( __CLASS__, 'hide_bar_for_students' ) );
@@ -1490,7 +1494,123 @@ final class PLE2 {
 		exit;
 	}
 
-	/* ===================================================================
+	/* =================================================================
+	 * Hidden pages: unpublished pages and posts send visitors on instead of "Page not found".
+	 * ================================================================= */
+
+	public static function hidden_settings() {
+		$h = get_option( self::HIDE, array() );
+		return wp_parse_args(
+			is_array( $h ) ? $h : array(),
+			array(
+				'on'    => 0,
+				'to'    => '',
+				'paths' => array(),
+			)
+		);
+	}
+
+	private static function clean_path( $p ) {
+		$p = (string) wp_parse_url( trim( (string) $p ), PHP_URL_PATH );
+		return trim( $p, '/' );
+	}
+
+	/* Paths are relative to the site address, so a site in a sub-folder still matches. */
+	private static function request_path() {
+		$req  = self::clean_path( isset( $_SERVER['REQUEST_URI'] ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : '' ); // phpcs:ignore
+		$base = self::clean_path( home_url( '/' ) );
+		if ( '' !== $base && 0 === strpos( $req . '/', $base . '/' ) ) {
+			$req = trim( substr( $req, strlen( $base ) ), '/' );
+		}
+		return $req;
+	}
+
+	private static function is_hidden_path( $path, $h ) {
+		foreach ( (array) $h['paths'] as $hp ) {
+			if ( '' !== $hp && ( $path === $hp || 0 === strpos( $path . '/', $hp . '/' ) ) ) {
+				return true;
+			}
+		}
+		if ( empty( $h['on'] ) ) {
+			return false;
+		}
+		$hidden = array( 'draft', 'pending', 'private', 'future' );
+		$page   = get_page_by_path( $path, OBJECT, 'page' );
+		if ( $page ) {
+			return in_array( $page->post_status, $hidden, true );
+		}
+		/* A hidden parent page hides everything under it. */
+		$parts = explode( '/', $path );
+		while ( count( $parts ) > 1 ) {
+			array_pop( $parts );
+			$parent = get_page_by_path( implode( '/', $parts ), OBJECT, 'page' );
+			if ( $parent && in_array( $parent->post_status, $hidden, true ) ) {
+				return true;
+			}
+		}
+		$post = get_page_by_path( basename( $path ), OBJECT, 'post' );
+		return $post && in_array( $post->post_status, $hidden, true );
+	}
+
+	public static function hidden_redirect() {
+		if ( ! is_404() || is_preview() || self::is_canvas() ) {
+			return;
+		}
+		$path = self::request_path();
+		if ( '' === $path ) {
+			return;
+		}
+		$h = self::hidden_settings();
+		if ( ! self::is_hidden_path( $path, $h ) ) {
+			return;
+		}
+		$to = '' !== $h['to'] ? home_url( '/' . $h['to'] . '/' ) : home_url( '/' );
+		if ( trailingslashit( $to ) === trailingslashit( home_url( '/' . $path . '/' ) ) ) {
+			return;
+		}
+		/* Temporary, so search engines keep the page for when it comes back. */
+		wp_safe_redirect( $to, 302, 'Pentarch Live Edit' );
+		exit;
+	}
+
+	public static function save_hidden() {
+		check_admin_referer( 'ple2_hidden' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( 'No.' );
+		}
+		$in    = wp_unslash( $_POST );
+		$paths = array();
+		foreach ( preg_split( '/[\r\n]+/', (string) ( $in['paths'] ?? '' ) ) as $line ) {
+			$c = self::clean_path( $line );
+			if ( '' !== $c ) {
+				$paths[] = $c;
+			}
+		}
+		update_option(
+			self::HIDE,
+			array(
+				'on'    => empty( $in['on'] ) ? 0 : 1,
+				'to'    => self::clean_path( $in['to'] ?? '' ),
+				'paths' => array_values( array_unique( $paths ) ),
+			)
+		);
+		wp_safe_redirect( admin_url( 'edit.php?post_type=ple_block&page=ple-pages&saved=1' ) );
+		exit;
+	}
+
+	public static function toggle_page() {
+		$id = absint( $_GET['id'] ?? 0 ); // phpcs:ignore
+		check_admin_referer( 'ple2_toggle_' . $id );
+		$p = get_post( $id );
+		if ( ! $p || ! current_user_can( 'publish_post', $id ) ) {
+			wp_die( 'No.' );
+		}
+		wp_update_post( array( 'ID' => $id, 'post_status' => 'publish' === $p->post_status ? 'draft' : 'publish' ) );
+		wp_safe_redirect( admin_url( 'edit.php?post_type=ple_block&page=ple-pages&saved=1' ) );
+		exit;
+	}
+
+	/* =================================================================
 	 * Admin
 	 * ================================================================= */
 
@@ -1511,12 +1631,38 @@ final class PLE2 {
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" style="display:inline-flex;gap:6px;margin-left:12px">';
 		wp_nonce_field( 'ple2_new_page' );
 		echo '<input type="hidden" name="action" value="ple2_new_page"><input type="text" name="title" placeholder="' . esc_attr__( 'New page title', 'pentarch-live-edit' ) . '" required> <button class="button button-primary">' . esc_html__( 'Create and edit', 'pentarch-live-edit' ) . '</button></form>';
+		if ( isset( $_GET['saved'] ) ) { // phpcs:ignore
+			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( 'Saved.', 'pentarch-live-edit' ) . '</p></div>';
+		}
 		echo '<p>' . esc_html__( 'Build pages visually with sections, rows, columns and widgets. Pages built here work with your theme, or as a blank canvas.', 'pentarch-live-edit' ) . '</p>';
 		echo '<table class="widefat striped"><thead><tr><th>' . esc_html__( 'Page', 'pentarch-live-edit' ) . '</th><th>' . esc_html__( 'Status', 'pentarch-live-edit' ) . '</th><th>' . esc_html__( 'Built with PLE', 'pentarch-live-edit' ) . '</th><th></th></tr></thead><tbody>';
 		foreach ( $pages as $p ) {
-			echo '<tr><td><strong>' . esc_html( $p->post_title ? $p->post_title : __( '(no title)', 'pentarch-live-edit' ) ) . '</strong></td><td>' . esc_html( $p->post_status ) . '</td><td>' . ( get_post_meta( $p->ID, '_ple_on', true ) ? '&#10003;' : '' ) . '</td><td><a class="button button-primary" href="' . esc_url( self::builder_link( $p->ID ) ) . '">' . esc_html__( 'Edit with PLE', 'pentarch-live-edit' ) . '</a> <a class="button" href="' . esc_url( get_permalink( $p->ID ) ) . '" target="_blank">' . esc_html__( 'View', 'pentarch-live-edit' ) . '</a></td></tr>';
+			$live   = 'publish' === $p->post_status;
+			$toggle = '';
+			if ( current_user_can( 'publish_post', $p->ID ) ) {
+				$url    = wp_nonce_url( admin_url( 'admin-post.php?action=ple2_toggle_page&id=' . $p->ID ), 'ple2_toggle_' . $p->ID );
+				$toggle = ' <a class="button" href="' . esc_url( $url ) . '">' . ( $live ? esc_html__( 'Hide', 'pentarch-live-edit' ) : esc_html__( 'Show', 'pentarch-live-edit' ) ) . '</a>';
+			}
+			$status = $live ? __( 'Live', 'pentarch-live-edit' ) : __( 'Hidden', 'pentarch-live-edit' ) . ' (' . $p->post_status . ')';
+			echo '<tr><td><strong>' . esc_html( $p->post_title ? $p->post_title : __( '(no title)', 'pentarch-live-edit' ) ) . '</strong></td><td>' . esc_html( $status ) . '</td><td>' . ( get_post_meta( $p->ID, '_ple_on', true ) ? '&#10003;' : '' ) . '</td><td><a class="button button-primary" href="' . esc_url( self::builder_link( $p->ID ) ) . '">' . esc_html__( 'Edit with PLE', 'pentarch-live-edit' ) . '</a> <a class="button" href="' . esc_url( get_permalink( $p->ID ) ) . '" target="_blank">' . esc_html__( 'View', 'pentarch-live-edit' ) . '</a>' . $toggle . '</td></tr>';
 		}
-		echo '</tbody></table></div>';
+		echo '</tbody></table>';
+
+		if ( current_user_can( 'manage_options' ) ) {
+			$h = self::hidden_settings();
+			echo '<h2 style="margin-top:28px">' . esc_html__( 'Hidden pages', 'pentarch-live-edit' ) . '</h2>';
+			echo '<p>' . esc_html__( 'Hide a page or post by setting it to draft (or with Hide above). Nothing is deleted, so it can be shown again later.', 'pentarch-live-edit' ) . '</p>';
+			echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
+			wp_nonce_field( 'ple2_hidden' );
+			echo '<input type="hidden" name="action" value="ple2_hidden"><table class="form-table" role="presentation">';
+			echo '<tr><th>' . esc_html__( 'Visitors on a hidden page', 'pentarch-live-edit' ) . '</th><td><label><input type="checkbox" name="on" value="1" ' . checked( $h['on'], 1, false ) . '> ' . esc_html__( 'Send them to another page instead of showing "Page not found"', 'pentarch-live-edit' ) . '</label><p class="description">' . esc_html__( 'Covers hidden pages, the pages under them and hidden posts.', 'pentarch-live-edit' ) . '</p></td></tr>';
+			echo '<tr><th><label for="ple-hide-to">' . esc_html__( 'Send them to', 'pentarch-live-edit' ) . '</label></th><td><code>' . esc_html( home_url( '/' ) ) . '</code><input id="ple-hide-to" name="to" value="' . esc_attr( $h['to'] ) . '" placeholder="' . esc_attr__( 'home page', 'pentarch-live-edit' ) . '" style="width:200px"><p class="description">' . esc_html__( 'Leave empty for the home page.', 'pentarch-live-edit' ) . '</p></td></tr>';
+			echo '<tr><th><label for="ple-hide-paths">' . esc_html__( 'Also hide these addresses', 'pentarch-live-edit' ) . '</label></th><td><textarea id="ple-hide-paths" name="paths" rows="4" class="large-text code" placeholder="/old-page/">' . esc_textarea( implode( "\n", $h['paths'] ) ) . '</textarea><p class="description">' . esc_html__( 'One per line. Only used for addresses that would otherwise show "Page not found".', 'pentarch-live-edit' ) . '</p></td></tr>';
+			echo '</table>';
+			submit_button( __( 'Save hidden pages', 'pentarch-live-edit' ) );
+			echo '</form>';
+		}
+		echo '</div>';
 	}
 
 	public static function new_page() {
