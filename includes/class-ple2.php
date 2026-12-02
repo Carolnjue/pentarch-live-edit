@@ -15,7 +15,7 @@ defined( 'ABSPATH' ) || exit;
 
 final class PLE2 {
 
-	const VERSION  = '2.8.6';
+	const VERSION  = '2.8.7';
 	const HIDE     = 'ple2_hidden';
 	const NS       = 'ple/v2';
 	const PROJECT  = 'ple_project';
@@ -58,7 +58,8 @@ final class PLE2 {
 		add_action( 'admin_post_ple2_new_page', array( __CLASS__, 'new_page' ) );
 		add_action( 'admin_post_ple2_hidden', array( __CLASS__, 'save_hidden' ) );
 		add_action( 'admin_post_ple2_toggle_page', array( __CLASS__, 'toggle_page' ) );
-		add_action( 'template_redirect', array( __CLASS__, 'hidden_redirect' ), 2 );
+		/* Runs before template_redirect, so page renderers that print and exit there cannot skip it. */
+		add_action( 'wp', array( __CLASS__, 'hidden_redirect' ), 99 );
 		add_filter( 'login_redirect', array( __CLASS__, 'login_redirect' ), 10, 3 );
 		add_action( 'admin_init', array( __CLASS__, 'keep_students_out' ) );
 		add_filter( 'show_admin_bar', array( __CLASS__, 'hide_bar_for_students' ) );
